@@ -76,9 +76,31 @@ PRESETS = {
 
 root = tk.Tk()
 root.title("AI Intrusion Detection Dashboard")
-root.geometry("1120x780")
-root.minsize(980, 700)
+# Fit the window to the screen (important on small or high-DPI displays)
+screen_w = root.winfo_screenwidth()
+screen_h = root.winfo_screenheight()
+window_w = min(1120, screen_w - 40)
+window_h = min(800, screen_h - 80)
+root.geometry(
+    f"{window_w}x{window_h}"
+    f"+{(screen_w - window_w) // 2}+{max((screen_h - window_h) // 2 - 20, 0)}"
+)
+root.minsize(min(900, window_w), min(520, window_h))
 root.configure(bg=COLORS["bg"])
+
+# Compact layout for short screens (e.g. laptops with 150-200% display scaling)
+COMPACT = screen_h < 820
+
+if COMPACT:
+    try:
+        root.state("zoomed")      # maximize on Windows
+    except tk.TclError:
+        root.geometry(f"{screen_w - 20}x{screen_h - 60}+10+10")
+
+
+def size(normal, compact):
+    """Pick a size for the normal or compact layout."""
+    return compact if COMPACT else normal
 
 try:
     model = joblib.load(MODEL_PATH)
@@ -168,7 +190,7 @@ for name, color in [("High", COLORS["green"]),
 def card(parent, **pack_options):
     frame = tk.Frame(parent, bg=COLORS["card"],
                      highlightbackground=COLORS["border"],
-                     highlightthickness=1, padx=18, pady=16)
+                     highlightthickness=1, padx=18, pady=size(14, 8))
     if pack_options:
         frame.pack(**pack_options)
     return frame
@@ -202,14 +224,16 @@ def button(parent, text, command, kind="primary"):
 # ==========================================================
 
 header = tk.Frame(root, bg=COLORS["bg"])
-header.pack(fill="x", padx=28, pady=(20, 6))
+header.pack(fill="x", padx=28, pady=size((14, 4), (8, 2)))
 
 title_box = tk.Frame(header, bg=COLORS["bg"])
 title_box.pack(side="left")
 
-label(title_box, "AI Intrusion Detection", 20, "bold", bg="bg").pack(anchor="w")
-label(title_box, "Network Security Monitoring Dashboard", 10, color="muted",
+label(title_box, "AI Intrusion Detection", size(20, 15), "bold",
       bg="bg").pack(anchor="w")
+if not COMPACT:
+    label(title_box, "Network Security Monitoring Dashboard", 10,
+          color="muted", bg="bg").pack(anchor="w")
 
 model_badge = tk.Frame(header, bg=COLORS["card"], padx=12, pady=6,
                        highlightbackground=COLORS["border"],
@@ -225,7 +249,7 @@ label(model_badge,
 # ==========================================================
 
 stats_frame = tk.Frame(root, bg=COLORS["bg"])
-stats_frame.pack(fill="x", padx=22, pady=(10, 4))
+stats_frame.pack(fill="x", padx=22, pady=size((8, 2), (4, 0)))
 
 total_count = 0
 normal_count = 0
@@ -239,7 +263,7 @@ def stat_card(title, color):
     text_box = tk.Frame(box, bg=COLORS["card"])
     text_box.pack(side="left", fill="x")
     label(text_box, title.upper(), 9, "bold", color="muted").pack(anchor="w")
-    value = label(text_box, "0", 22, "bold", color=color)
+    value = label(text_box, "0", size(22, 16), "bold", color=color)
     value.pack(anchor="w")
     return value
 
@@ -263,11 +287,11 @@ def update_statistics():
 # ==========================================================
 
 notebook = ttk.Notebook(root)
-notebook.pack(fill="both", expand=True, padx=22, pady=(10, 0))
+notebook.pack(fill="both", expand=True, padx=22, pady=size((8, 0), (4, 0)))
 
-analyze_tab = ttk.Frame(notebook, padding=(6, 16))
-history_tab = ttk.Frame(notebook, padding=(6, 16))
-model_tab = ttk.Frame(notebook, padding=(6, 16))
+analyze_tab = ttk.Frame(notebook, padding=(6, size(12, 6)))
+history_tab = ttk.Frame(notebook, padding=(6, size(12, 6)))
+model_tab = ttk.Frame(notebook, padding=(6, size(12, 6)))
 
 notebook.add(analyze_tab, text="  Analyze  ")
 notebook.add(history_tab, text="  History  ")
@@ -284,11 +308,17 @@ analyze_tab.rowconfigure(0, weight=1)
 # ---------- Input card ----------
 
 input_card = card(analyze_tab)
-input_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+input_card.grid(row=0, column=0, sticky="new", padx=(0, 8))
 
 label(input_card, "Traffic Information", 13, "bold").pack(anchor="w")
-label(input_card, "Enter connection features to analyze", 9,
-      color="muted").pack(anchor="w", pady=(0, 12))
+if not COMPACT:
+    label(input_card, "Enter connection features to analyze", 9,
+          color="muted").pack(anchor="w", pady=(0, 12))
+
+# Actions are packed before the fields, so pack gives them space first
+# and the Analyze button always stays visible.
+actions = tk.Frame(input_card, bg=COLORS["card"])
+actions.pack(side="bottom", fill="x", pady=(size(10, 6), 0))
 
 entries = {}
 
@@ -298,7 +328,7 @@ input_grid.columnconfigure(0, weight=1)
 
 for index, (title, column, default, unit, _) in enumerate(FIELDS):
     label(input_grid, title, 10).grid(row=index, column=0, sticky="w",
-                                      pady=6)
+                                      pady=size(4, 2))
     label(input_grid, unit, 9, color="subtle", width=11, anchor="w"
           ).grid(row=index, column=2, sticky="w", padx=(8, 0))
 
@@ -309,11 +339,11 @@ for index, (title, column, default, unit, _) in enumerate(FIELDS):
                      highlightbackground=COLORS["border"],
                      highlightcolor=COLORS["primary"])
     entry.insert(0, default)
-    entry.grid(row=index, column=1, ipady=5)
+    entry.grid(row=index, column=1, ipady=size(5, 3))
     entries[column] = entry
 
-preset_row = tk.Frame(input_card, bg=COLORS["card"])
-preset_row.pack(fill="x", pady=(14, 0))
+preset_row = tk.Frame(actions, bg=COLORS["card"])
+preset_row.pack(fill="x")
 label(preset_row, "Quick fill:", 9, color="muted").pack(side="left")
 
 
@@ -328,29 +358,31 @@ for preset_name, preset_values in PRESETS.items():
            lambda v=preset_values: fill_preset(v),
            kind="secondary").pack(side="left", padx=(8, 0))
 
-analyze_button = button(input_card, "ANALYZE TRAFFIC   ⏎",
+analyze_button = button(actions, "ANALYZE TRAFFIC   ⏎",
                         lambda: analyze_traffic())
-analyze_button.config(font=(FONT, 11, "bold"), pady=12)
-analyze_button.pack(fill="x", side="bottom", pady=(16, 0))
+analyze_button.config(font=(FONT, 11, "bold"), pady=size(12, 8))
+analyze_button.pack(fill="x", pady=(size(12, 6), 0))
 
 # ---------- Result card ----------
 
 result_card = card(analyze_tab)
-result_card.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+result_card.grid(row=0, column=1, sticky="new", padx=(8, 0))
 
 label(result_card, "Analysis Result", 13, "bold").pack(anchor="w")
-label(result_card, "Model prediction for the current input", 9,
-      color="muted").pack(anchor="w", pady=(0, 12))
+if not COMPACT:
+    label(result_card, "Model prediction for the current input", 9,
+          color="muted").pack(anchor="w", pady=(0, 12))
 
 status_badge = tk.Label(result_card, text="WAITING FOR ANALYSIS",
-                        font=(FONT, 15, "bold"), fg=COLORS["muted"],
-                        bg=COLORS["surface"], pady=18)
+                        font=(FONT, size(15, 13), "bold"),
+                        fg=COLORS["muted"], bg=COLORS["surface"],
+                        pady=size(12, 6))
 status_badge.pack(fill="x")
 
 detail_label = label(result_card,
                      "Enter traffic information and press Analyze.",
                      10, color="muted")
-detail_label.pack(anchor="w", pady=(10, 16))
+detail_label.pack(anchor="w", pady=size((8, 12), (4, 6)))
 
 confidence_row = tk.Frame(result_card, bg=COLORS["card"])
 confidence_row.pack(fill="x")
@@ -360,7 +392,7 @@ confidence_value.pack(side="right")
 
 confidence_bar = ttk.Progressbar(result_card, maximum=100,
                                  style="High.Horizontal.TProgressbar")
-confidence_bar.pack(fill="x", pady=(6, 18))
+confidence_bar.pack(fill="x", pady=size((6, 12), (4, 6)))
 
 label(result_card, "Class probabilities", 10, "bold").pack(anchor="w")
 
@@ -368,7 +400,7 @@ probability_widgets = {}
 
 for class_name in ["Normal", "Suspicious"]:
     row = tk.Frame(result_card, bg=COLORS["card"])
-    row.pack(fill="x", pady=(8, 0))
+    row.pack(fill="x", pady=(size(6, 3), 0))
     label(row, class_name, 9, color="muted", width=10,
           anchor="w").pack(side="left")
     value = label(row, "--", 9, color="muted", width=8, anchor="e")
@@ -660,11 +692,12 @@ def load_metrics():
             label(metrics_table, text, 11, "bold" if col == 1 else "normal",
                   color="text" if col < 3 else "muted",
                   anchor="w" if col == 0 else "e"
-                  ).grid(row=row, column=col, sticky="ew", pady=6)
+                  ).grid(row=row, column=col, sticky="ew",
+                         pady=size(6, 2))
 
 
-tk.Frame(metrics_card, bg=COLORS["border"], height=1).pack(fill="x",
-                                                          pady=16)
+tk.Frame(metrics_card, bg=COLORS["border"], height=1).pack(
+    fill="x", pady=size(16, 8))
 label(metrics_card, "Model details", 10, "bold").pack(anchor="w")
 
 details = [
@@ -677,7 +710,7 @@ details = [
 
 for name, value in details:
     row = tk.Frame(metrics_card, bg=COLORS["card"])
-    row.pack(fill="x", pady=3)
+    row.pack(fill="x", pady=size(3, 1))
     label(row, name, 10, color="muted").pack(side="left")
     label(row, str(value), 10).pack(side="right")
 
@@ -747,7 +780,7 @@ importance_canvas.bind("<Configure>", draw_feature_importance)
 LIVE_WINDOW = 40          # number of recent analyses shown on the timeline
 FEATURE_COLUMNS = [column for _, column, *_ in FIELDS]
 
-monitor_tab = ttk.Frame(notebook, padding=(6, 16))
+monitor_tab = ttk.Frame(notebook, padding=(6, size(12, 6)))
 notebook.insert(1, monitor_tab, text="  Live Monitor  ")
 
 monitor_tab.columnconfigure(0, weight=7, uniform="live")
@@ -786,26 +819,27 @@ label(distribution_card, "All saved analyses", 9,
       color="muted").pack(anchor="w", pady=(0, 10))
 
 donut_canvas = tk.Canvas(distribution_card, bg=COLORS["card"],
-                         highlightthickness=0, height=190)
+                         highlightthickness=0, height=size(190, 130))
 donut_canvas.pack(fill="x")
 
 legend_frame = tk.Frame(distribution_card, bg=COLORS["card"])
-legend_frame.pack(fill="x", pady=(12, 0))
+legend_frame.pack(fill="x", pady=(size(12, 6), 0))
 
 legend_values = {}
 for name, color in [("Normal", "green"), ("Suspicious", "red")]:
     row = tk.Frame(legend_frame, bg=COLORS["card"])
-    row.pack(fill="x", pady=3)
+    row.pack(fill="x", pady=size(3, 1))
     label(row, "■", 11, color=color).pack(side="left")
     label(row, f"  {name}", 10).pack(side="left")
     value = label(row, "0", 10, "bold")
     value.pack(side="right")
     legend_values[name] = value
 
-tk.Frame(distribution_card, bg=COLORS["border"], height=1).pack(fill="x",
-                                                               pady=14)
+tk.Frame(distribution_card, bg=COLORS["border"], height=1).pack(
+    fill="x", pady=size(14, 6))
 label(distribution_card, "Recent threat rate", 10, "bold").pack(anchor="w")
-recent_rate_value = label(distribution_card, "—", 20, "bold", color="yellow")
+recent_rate_value = label(distribution_card, "—", size(20, 15), "bold",
+                          color="yellow")
 recent_rate_value.pack(anchor="w")
 recent_rate_note = label(distribution_card, "", 9, color="muted")
 recent_rate_note.pack(anchor="w")
