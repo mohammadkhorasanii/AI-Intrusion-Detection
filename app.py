@@ -539,6 +539,7 @@ def clear_history():
     total_count = normal_count = suspicious_count = 0
     update_statistics()
     refresh_history_table()
+    refresh_charts()
     set_status("History cleared")
 
 
@@ -740,11 +741,254 @@ def draw_feature_importance(event=None):
 importance_canvas.bind("<Configure>", draw_feature_importance)
 
 # ==========================================================
+# 11.1 Live monitor tab
+# ==========================================================
+
+LIVE_WINDOW = 40          # number of recent analyses shown on the timeline
+FEATURE_COLUMNS = [column for _, column, *_ in FIELDS]
+
+monitor_tab = ttk.Frame(notebook, padding=(6, 16))
+notebook.insert(1, monitor_tab, text="  Live Monitor  ")
+
+monitor_tab.columnconfigure(0, weight=7, uniform="live")
+monitor_tab.columnconfigure(1, weight=3, uniform="live")
+monitor_tab.rowconfigure(0, weight=1)
+
+# ---------- Timeline card ----------
+
+timeline_card = card(monitor_tab)
+timeline_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+
+timeline_header = tk.Frame(timeline_card, bg=COLORS["card"])
+timeline_header.pack(fill="x")
+label(timeline_header, "Suspicious Probability Timeline", 13,
+      "bold").pack(side="left")
+live_dot = label(timeline_header, "●  LIVE", 9, "bold", color="red")
+live_dot.pack(side="right")
+
+timeline_subtitle = label(timeline_card,
+                          f"Last {LIVE_WINDOW} analyses · "
+                          "dashed line = 50% decision threshold",
+                          9, color="muted")
+timeline_subtitle.pack(anchor="w", pady=(0, 10))
+
+timeline_canvas = tk.Canvas(timeline_card, bg=COLORS["card"],
+                            highlightthickness=0)
+timeline_canvas.pack(fill="both", expand=True)
+
+# ---------- Distribution card ----------
+
+distribution_card = card(monitor_tab)
+distribution_card.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+
+label(distribution_card, "Traffic Distribution", 13, "bold").pack(anchor="w")
+label(distribution_card, "All saved analyses", 9,
+      color="muted").pack(anchor="w", pady=(0, 10))
+
+donut_canvas = tk.Canvas(distribution_card, bg=COLORS["card"],
+                         highlightthickness=0, height=190)
+donut_canvas.pack(fill="x")
+
+legend_frame = tk.Frame(distribution_card, bg=COLORS["card"])
+legend_frame.pack(fill="x", pady=(12, 0))
+
+legend_values = {}
+for name, color in [("Normal", "green"), ("Suspicious", "red")]:
+    row = tk.Frame(legend_frame, bg=COLORS["card"])
+    row.pack(fill="x", pady=3)
+    label(row, "■", 11, color=color).pack(side="left")
+    label(row, f"  {name}", 10).pack(side="left")
+    value = label(row, "0", 10, "bold")
+    value.pack(side="right")
+    legend_values[name] = value
+
+tk.Frame(distribution_card, bg=COLORS["border"], height=1).pack(fill="x",
+                                                               pady=14)
+label(distribution_card, "Recent threat rate", 10, "bold").pack(anchor="w")
+recent_rate_value = label(distribution_card, "—", 20, "bold", color="yellow")
+recent_rate_value.pack(anchor="w")
+recent_rate_note = label(distribution_card, "", 9, color="muted")
+recent_rate_note.pack(anchor="w")
+
+# ---------- Chart data ----------
+
+timeline_points = []      # (timestamp, suspicious %, status)
+
+
+def refresh_charts():
+    """Recompute chart data from history and redraw both charts."""
+    global timeline_points
+
+    recent = history.dropna(subset=FEATURE_COLUMNS)
+    recent = recent.sort_values("timestamp", kind="stable").tail(LIVE_WINDOW)
+
+    timeline_points = []
+    if not recent.empty:
+        probabilities = model.predict_proba(recent[FEATURE_COLUMNS])
+        suspicious_index = CLASSES.index(1) if 1 in CLASSES else -1
+        for (_, row), prob in zip(recent.iterrows(), probabilities):
+            timeline_points.append((
+                str(row["timestamp"]),
+                prob[suspicious_index] * 100,
+                row["status"]
+            ))
+
+    draw_timeline()
+    draw_distribution()
+
+
+def draw_timeline(event=None):
+    canvas = timeline_canvas
+    canvas.delete("all")
+
+    width = canvas.winfo_width()
+    height = canvas.winfo_height()
+    if width < 50 or height < 50:
+        return
+
+    left, right, top, bottom = 46, 16, 12, 34
+    plot_w = width - left - right
+    plot_h = height - top - bottom
+
+    def y_pos(percent):
+        return top + plot_h * (1 - percent / 100)
+
+    # Grid and axis labels
+    for percent in (0, 25, 50, 75, 100):
+        y = y_pos(percent)
+        canvas.create_line(left, y, width - right, y,
+                           fill=COLORS["border"] if percent else COLORS["subtle"])
+        canvas.create_text(left - 8, y, anchor="e", text=f"{percent}%",
+                           fill=COLORS["subtle"], font=(FONT, 8))
+
+    # Suspicious zone and threshold
+    canvas.create_rectangle(left, y_pos(100), width - right, y_pos(50),
+                            fill="#2A1A22", width=0)
+    canvas.tag_lower(canvas.find_all()[-1])
+    canvas.create_line(left, y_pos(50), width - right, y_pos(50),
+                       fill=COLORS["yellow"], dash=(5, 4))
+
+    if not timeline_points:
+        canvas.create_text(left + plot_w / 2, y_pos(25),
+                           text="No analyses yet. Run one in the Analyze tab.",
+                           fill=COLORS["muted"], font=(FONT, 10))
+        return
+
+    count = len(timeline_points)
+    step = plot_w / max(count - 1, 1)
+
+    def x_pos(index):
+        return left + (index * step if count > 1 else plot_w / 2)
+
+    coords = []
+    for index, (_, percent, _) in enumerate(timeline_points):
+        coords.extend([x_pos(index), y_pos(percent)])
+
+    # Area under the line
+    if count > 1:
+        area = [x_pos(0), y_pos(0)] + coords + [x_pos(count - 1), y_pos(0)]
+        canvas.create_polygon(area, fill="#1E2B45", outline="")
+        canvas.create_line(coords, fill=COLORS["primary"], width=2,
+                           smooth=False)
+
+    # Points
+    for index, (_, percent, status) in enumerate(timeline_points):
+        x, y = x_pos(index), y_pos(percent)
+        color = COLORS["red"] if status == "Suspicious" else COLORS["green"]
+        radius = 6 if index == count - 1 else 4
+        canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                           fill=color, outline=COLORS["card"], width=1)
+
+    # Latest value label
+    _, last_percent, _ = timeline_points[-1]
+    x, y = x_pos(count - 1), y_pos(last_percent)
+    anchor = "se" if last_percent < 85 else "ne"
+    offset = -10 if anchor == "se" else 10
+    canvas.create_text(x - 4, y + offset, anchor=anchor,
+                       text=f"{last_percent:.1f}%", fill=COLORS["text"],
+                       font=(FONT, 9, "bold"))
+
+    # Time labels (first and last)
+    first_time = timeline_points[0][0][-8:]
+    last_time = timeline_points[-1][0][-8:]
+    canvas.create_text(left, height - 12, anchor="w", text=first_time,
+                       fill=COLORS["subtle"], font=(FONT, 8))
+    if count > 1:
+        canvas.create_text(width - right, height - 12, anchor="e",
+                           text=last_time, fill=COLORS["subtle"],
+                           font=(FONT, 8))
+
+
+def draw_distribution(event=None):
+    canvas = donut_canvas
+    canvas.delete("all")
+
+    width = canvas.winfo_width()
+    height = canvas.winfo_height()
+    if width < 50:
+        return
+
+    size = min(width, height) - 20
+    x0 = (width - size) / 2
+    y0 = (height - size) / 2
+    box = (x0, y0, x0 + size, y0 + size)
+
+    legend_values["Normal"].config(text=str(normal_count))
+    legend_values["Suspicious"].config(text=str(suspicious_count))
+
+    if total_count == 0:
+        canvas.create_oval(*box, outline=COLORS["surface"], width=22)
+        canvas.create_text(width / 2, height / 2, text="No data",
+                           fill=COLORS["muted"], font=(FONT, 11))
+    else:
+        suspicious_extent = 360 * suspicious_count / total_count
+        canvas.create_oval(*box, outline=COLORS["green"], width=22)
+        if suspicious_count == total_count:
+            canvas.create_oval(*box, outline=COLORS["red"], width=22)
+        elif suspicious_count:
+            canvas.create_arc(*box, start=90, extent=-suspicious_extent,
+                              style="arc", outline=COLORS["red"], width=22)
+
+        canvas.create_text(width / 2, height / 2 - 10,
+                           text=f"{suspicious_count / total_count * 100:.1f}%",
+                           fill=COLORS["text"], font=(FONT, 18, "bold"))
+        canvas.create_text(width / 2, height / 2 + 16, text="threat rate",
+                           fill=COLORS["muted"], font=(FONT, 9))
+
+    # Threat rate over the timeline window
+    if timeline_points:
+        recent_suspicious = sum(1 for p in timeline_points
+                                if p[2] == "Suspicious")
+        rate = recent_suspicious / len(timeline_points) * 100
+        recent_rate_value.config(
+            text=f"{rate:.1f}%",
+            fg=COLORS["red"] if rate >= 50 else
+            COLORS["yellow"] if rate >= 20 else COLORS["green"]
+        )
+        recent_rate_note.config(
+            text=f"{recent_suspicious} suspicious in the last "
+                 f"{len(timeline_points)} analyses"
+        )
+    else:
+        recent_rate_value.config(text="—", fg=COLORS["muted"])
+        recent_rate_note.config(text="")
+
+
+timeline_canvas.bind("<Configure>", draw_timeline)
+donut_canvas.bind("<Configure>", draw_distribution)
+
+
+def pulse_live_dot(visible=True):
+    live_dot.config(fg=COLORS["red"] if visible else COLORS["card"])
+    root.after(800, pulse_live_dot, not visible)
+
+
+# ==========================================================
 # 12. Status bar
 # ==========================================================
 
 status_bar = tk.Frame(root, bg=COLORS["surface"])
-status_bar.pack(fill="x", side="bottom")
+status_bar.pack(fill="x", side="bottom", before=notebook)
 
 status_text = label(status_bar, "Ready", 9, color="muted", bg="surface",
                     padx=16, pady=6)
@@ -811,6 +1055,7 @@ def analyze_traffic():
             **values
         })
         refresh_history_table()
+        refresh_charts()
 
         set_status(f"Last analysis: {status} ({confidence:.2f}%) at {timestamp}")
 
@@ -826,6 +1071,8 @@ load_history()
 load_metrics()
 update_statistics()
 refresh_history_table()
+refresh_charts()
+pulse_live_dot()
 
 root.bind("<Return>", lambda event: analyze_traffic())
 
