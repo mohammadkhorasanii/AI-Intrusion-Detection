@@ -1,0 +1,9 @@
+# Python 3.10+ is required.
+# Tkinter (used by app.py) ships with Python on Windows and macOS.
+# On Linux install it with your package manager, e.g.: sudo apt install python3-tk
+
+numpy>=1.26
+pandas>=2.2
+scikit-learn>=1.10,<1.11   # must match the version used to save models/intrusion_model.pkl
+joblib>=1.4
+matplotlib>=3.8
