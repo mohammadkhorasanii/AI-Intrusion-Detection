@@ -450,18 +450,92 @@ def show_result(status, confidence, probabilities):
 # ==========================================================
 
 history_toolbar = tk.Frame(history_tab, bg=COLORS["bg"])
-history_toolbar.pack(fill="x", pady=(0, 10))
+history_toolbar.pack(fill="x", pady=(0, 6))
 
-label(history_toolbar, "Filter:", 10, color="muted", bg="bg").pack(side="left")
+filter_bar = tk.Frame(history_tab, bg=COLORS["bg"])
+filter_bar.pack(fill="x", pady=(0, size(10, 6)))
 
+
+def toolbar_entry(parent, width, placeholder=""):
+    """Dark entry with an optional grey placeholder text."""
+    entry = tk.Entry(parent, width=width, font=(FONT, 10),
+                     bg=COLORS["card"], fg=COLORS["text"],
+                     insertbackground=COLORS["text"], relief="flat",
+                     highlightthickness=1,
+                     highlightbackground=COLORS["border"],
+                     highlightcolor=COLORS["primary"])
+    entry.placeholder = placeholder
+
+    def show_placeholder(event=None):
+        if placeholder and not entry.get():
+            entry.insert(0, placeholder)
+            entry.config(fg=COLORS["subtle"])
+
+    def hide_placeholder(event=None):
+        if placeholder and entry.cget("fg") == COLORS["subtle"]:
+            entry.delete(0, "end")
+            entry.config(fg=COLORS["text"])
+
+    entry.bind("<FocusIn>", hide_placeholder)
+    entry.bind("<FocusOut>", show_placeholder)
+    entry.show_placeholder = show_placeholder
+    show_placeholder()
+    return entry
+
+
+def entry_value(entry):
+    """Text of an entry, ignoring its placeholder."""
+    if entry.cget("fg") == COLORS["subtle"]:
+        return ""
+    return entry.get().strip()
+
+
+# ---------- Row 1: search + result + period ----------
+
+label(history_toolbar, "🔍", 11, color="muted", bg="bg").pack(side="left")
+search_entry = toolbar_entry(history_toolbar, 30,
+                             "Search time, result or values…")
+search_entry.pack(side="left", padx=(6, 14), ipady=5)
+
+label(history_toolbar, "Result:", 10, color="muted", bg="bg").pack(side="left")
 filter_var = tk.StringVar(value="All")
 filter_box = ttk.Combobox(history_toolbar, textvariable=filter_var,
                           values=["All", "Normal", "Suspicious"],
-                          state="readonly", width=12)
-filter_box.pack(side="left", padx=8)
+                          state="readonly", width=11)
+filter_box.pack(side="left", padx=(6, 14))
 
-history_count_label = label(history_toolbar, "", 9, color="muted", bg="bg")
+PERIODS = {
+    "All time": None,
+    "Today": "today",
+    "Last 24 hours": pd.Timedelta(hours=24),
+    "Last 7 days": pd.Timedelta(days=7),
+    "Last 30 days": pd.Timedelta(days=30)
+}
+
+label(history_toolbar, "Period:", 10, color="muted", bg="bg").pack(side="left")
+period_var = tk.StringVar(value="All time")
+period_box = ttk.Combobox(history_toolbar, textvariable=period_var,
+                          values=list(PERIODS), state="readonly", width=13)
+period_box.pack(side="left", padx=6)
+
+# ---------- Row 2: numeric filters + count ----------
+
+label(filter_bar, "Confidence ≥", 10, color="muted", bg="bg").pack(side="left")
+min_confidence_entry = toolbar_entry(filter_bar, 6)
+min_confidence_entry.pack(side="left", padx=(6, 2), ipady=3)
+label(filter_bar, "%", 10, color="muted", bg="bg").pack(side="left",
+                                                        padx=(0, 14))
+
+label(filter_bar, "Failed logins ≥", 10, color="muted",
+      bg="bg").pack(side="left")
+min_failed_entry = toolbar_entry(filter_bar, 6)
+min_failed_entry.pack(side="left", padx=(6, 14), ipady=3)
+
+history_count_label = label(filter_bar, "", 9, color="muted", bg="bg")
 history_count_label.pack(side="left", padx=8)
+
+filter_error_label = label(filter_bar, "", 9, color="yellow", bg="bg")
+filter_error_label.pack(side="left")
 
 table_card = tk.Frame(history_tab, bg=COLORS["card"],
                       highlightbackground=COLORS["border"],
@@ -509,14 +583,79 @@ def format_cell(value, digits=None):
     return str(value)
 
 
+sort_state = {"column": "timestamp", "descending": True}
+
+NUMERIC_SORT = {"confidence", "connection_duration", "packet_count",
+                "failed_logins", "data_transferred", "connection_count"}
+
+
+def read_number(entry, name):
+    text = entry_value(entry).replace("%", "")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        raise ValueError(f"{name} must be a number")
+
+
+def filtered_history():
+    """Rows of the history that match the current filters, sorted."""
+    rows = history
+
+    selected = filter_var.get()
+    if selected != "All":
+        rows = rows[rows["status"] == selected]
+
+    period = PERIODS.get(period_var.get())
+    if period is not None and not rows.empty:
+        times = pd.to_datetime(rows["timestamp"], errors="coerce")
+        now = pd.Timestamp.now()
+        if period == "today":
+            rows = rows[times.dt.normalize() == now.normalize()]
+        else:
+            rows = rows[times >= now - period]
+
+    filter_error_label.config(text="")
+    try:
+        min_confidence = read_number(min_confidence_entry, "Confidence")
+        min_failed = read_number(min_failed_entry, "Failed logins")
+    except ValueError as error:
+        filter_error_label.config(text=f"⚠ {error}")
+        min_confidence = min_failed = None
+
+    if min_confidence is not None:
+        rows = rows[pd.to_numeric(rows["confidence"], errors="coerce")
+                    >= min_confidence]
+    if min_failed is not None:
+        rows = rows[pd.to_numeric(rows["failed_logins"], errors="coerce")
+                    >= min_failed]
+
+    # Free-text search: every word must appear somewhere in the row
+    words = entry_value(search_entry).lower().split()
+    if words and not rows.empty:
+        text = rows.apply(
+            lambda row: " ".join(str(value) for value in row.values),
+            axis=1
+        ).str.lower()
+        mask = pd.Series(True, index=rows.index)
+        for word in words:
+            mask &= text.str.contains(word, regex=False)
+        rows = rows[mask]
+
+    column = sort_state["column"]
+    key = None
+    if column in NUMERIC_SORT:
+        key = lambda values: pd.to_numeric(values, errors="coerce")
+    rows = rows.sort_values(column, ascending=not sort_state["descending"],
+                            kind="stable", key=key, na_position="last")
+    return rows
+
+
 def refresh_history_table():
     tree.delete(*tree.get_children())
 
-    selected = filter_var.get()
-    rows = history if selected == "All" else history[history["status"] == selected]
-
-    # Newest first
-    rows = rows.sort_values("timestamp", ascending=False, kind="stable")
+    rows = filtered_history()
 
     for position, (_, row) in enumerate(rows.iterrows()):
         tags = ["suspicious" if row["status"] == "Suspicious" else "normal"]
@@ -535,15 +674,69 @@ def refresh_history_table():
             format_cell(row.get("connection_count"))
         ))
 
-    history_count_label.config(text=f"{len(rows)} of {len(history)} records")
+    history_count_label.config(
+        text=f"Showing {len(rows)} of {len(history)} records"
+    )
 
+    # Arrow on the sorted column
+    for column, heading, _ in tree_columns:
+        arrow = ""
+        if column == sort_state["column"]:
+            arrow = "  ▼" if sort_state["descending"] else "  ▲"
+        tree.heading(column, text=heading + arrow)
+
+
+def sort_by(column):
+    if sort_state["column"] == column:
+        sort_state["descending"] = not sort_state["descending"]
+    else:
+        sort_state["column"] = column
+        sort_state["descending"] = column in NUMERIC_SORT | {"timestamp"}
+    refresh_history_table()
+
+
+for column, _, _ in tree_columns:
+    tree.heading(column, command=lambda c=column: sort_by(c))
+
+_search_job = None
+
+
+def schedule_refresh(event=None):
+    """Refresh shortly after typing stops."""
+    global _search_job
+    if _search_job is not None:
+        root.after_cancel(_search_job)
+    _search_job = root.after(200, refresh_history_table)
+
+
+for entry in (search_entry, min_confidence_entry, min_failed_entry):
+    entry.bind("<KeyRelease>", schedule_refresh)
+    entry.bind("<Escape>", lambda e: reset_filters())
 
 filter_box.bind("<<ComboboxSelected>>", lambda e: refresh_history_table())
+period_box.bind("<<ComboboxSelected>>", lambda e: refresh_history_table())
+
+
+def reset_filters():
+    for entry in (search_entry, min_confidence_entry, min_failed_entry):
+        entry.delete(0, "end")
+        entry.config(fg=COLORS["text"])
+        if root.focus_get() is not entry:
+            entry.show_placeholder()
+    filter_var.set("All")
+    period_var.set("All time")
+    sort_state.update(column="timestamp", descending=True)
+    refresh_history_table()
+
+
+button(filter_bar, "Reset filters", reset_filters,
+       kind="secondary").pack(side="right")
 
 
 def export_history():
-    if history.empty:
-        messagebox.showinfo("Export", "There is no history to export.")
+    rows = filtered_history()
+    if rows.empty:
+        messagebox.showinfo("Export", "There are no records to export.")
         return
     path = filedialog.asksaveasfilename(
         defaultextension=".csv",
@@ -551,8 +744,8 @@ def export_history():
         initialfile="detection_history_export.csv"
     )
     if path:
-        history.to_csv(path, index=False)
-        set_status(f"History exported to {path}")
+        rows.to_csv(path, index=False)
+        set_status(f"Exported {len(rows)} records to {path}")
 
 
 def clear_history():
@@ -1108,6 +1301,8 @@ refresh_history_table()
 refresh_charts()
 pulse_live_dot()
 
-root.bind("<Return>", lambda event: analyze_traffic())
+# Enter analyzes only on the Analyze tab (not while typing a search)
+root.bind("<Return>", lambda event: analyze_traffic()
+          if notebook.index("current") == 0 else None)
 
 root.mainloop()
