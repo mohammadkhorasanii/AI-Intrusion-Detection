@@ -192,6 +192,51 @@ detail_label = tk.Label(
 )
 detail_label.pack(pady=5)
 
+# Confidence meter
+style = ttk.Style()
+style.theme_use("clam")
+for name, color in [
+    ("High.Horizontal.TProgressbar", "#4ADE80"),
+    ("Medium.Horizontal.TProgressbar", "#FBBF24"),
+    ("Low.Horizontal.TProgressbar", "#F87171"),
+]:
+    style.configure(
+        name,
+        troughcolor="#374151",
+        background=color,
+        bordercolor="#1F2937",
+        lightcolor=color,
+        darkcolor=color
+    )
+
+confidence_title = tk.Label(
+    result_frame,
+    text="Model Confidence: --",
+    font=("Arial", 11, "bold"),
+    fg="#D1D5DB",
+    bg="#111827"
+)
+confidence_title.pack(pady=(4, 2))
+
+confidence_bar = ttk.Progressbar(
+    result_frame,
+    orient="horizontal",
+    length=420,
+    mode="determinate",
+    maximum=100,
+    style="High.Horizontal.TProgressbar"
+)
+confidence_bar.pack()
+
+probability_label = tk.Label(
+    result_frame,
+    text="Normal: --   |   Suspicious: --",
+    font=("Arial", 10),
+    fg="#9CA3AF",
+    bg="#111827"
+)
+probability_label.pack(pady=(4, 0))
+
 # Analyze button
 
 analyze_button = tk.Button(
@@ -272,6 +317,28 @@ def update_statistics():
     normal_value.config(text=str(normal_count))
     suspicious_value.config(text=str(suspicious_count))
 
+def update_confidence(probabilities, classes, confidence):
+
+    if confidence >= 90:
+        level, bar_style, color = "High", "High", "#4ADE80"
+    elif confidence >= 70:
+        level, bar_style, color = "Medium", "Medium", "#FBBF24"
+    else:
+        level, bar_style, color = "Low", "Low", "#F87171"
+
+    confidence_title.config(
+        text=f"Model Confidence: {confidence:.2f}% ({level})",
+        fg=color
+    )
+    confidence_bar.config(style=f"{bar_style}.Horizontal.TProgressbar")
+    confidence_bar["value"] = confidence
+
+    prob = dict(zip(classes, probabilities))
+    probability_label.config(
+        text=f"Normal: {prob.get(0, 0) * 100:.2f}%   |   "
+             f"Suspicious: {prob.get(1, 0) * 100:.2f}%"
+    )
+
 # -------------------------------
 # 10. Analyze traffic
 # -------------------------------
@@ -322,11 +389,10 @@ def analyze_traffic():
 
         prediction = model.predict(new_traffic)[0]
 
-        confidence = (
-    model.predict_proba(new_traffic)[0][
-        list(model.classes_).index(prediction)
-    ] * 100
-)
+        probabilities = model.predict_proba(new_traffic)[0]
+        confidence = probabilities[
+            list(model.classes_).index(prediction)
+        ] * 100
 
         timestamp = datetime.now().strftime(
             "%Y-%m-%d %H:%M:%S"
@@ -345,9 +411,8 @@ def analyze_traffic():
             )
 
             detail_label.config(
-    text=f"Possible intrusion attempt detected. "
-        f"Model confidence: {confidence:.4f}%"
-)
+                text="Possible intrusion attempt detected."
+            )
 
             tag = "suspicious"
 
@@ -362,14 +427,14 @@ def analyze_traffic():
             )
 
             detail_label.config(
-    text=f"No suspicious activity detected. "
-         f"Model confidence: {confidence:.4f}%"
-)
+                text="No suspicious activity detected."
+            )
 
             tag = "normal"
 
-        # Update statistics
+        # Update statistics and confidence meter
         update_statistics()
+        update_confidence(probabilities, model.classes_, confidence)
 
         # Add to history table
         tree.insert(
