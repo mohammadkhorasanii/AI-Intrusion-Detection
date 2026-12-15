@@ -1,9 +1,11 @@
 import pandas as pd
 import matplotlib.pyplot as plt
 from pathlib import Path
+import json
 import joblib
+from datetime import datetime
 
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_validate
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (
     accuracy_score,
@@ -46,7 +48,43 @@ model = RandomForestClassifier(
     class_weight="balanced"
 )
 
-print("Training model...")
+# 3.1 Cross-Validation (Stratified K-Fold) روی کل داده‌ها
+N_SPLITS = 5
+skf = StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=42)
+scoring = {
+    "accuracy": "accuracy",
+    "precision": "precision",
+    "recall": "recall",
+    "f1": "f1"
+}
+
+print(f"Running {N_SPLITS}-fold cross-validation...")
+cv_results = cross_validate(
+    model,
+    X,
+    y,
+    cv=skf,
+    scoring=scoring,
+    n_jobs=-1
+)
+
+cv_summary = {}
+cv_folds = pd.DataFrame({"fold": range(1, N_SPLITS + 1)})
+
+print("\n========== CROSS-VALIDATION ==========")
+for name in scoring:
+    scores = cv_results[f"test_{name}"]
+    cv_folds[name] = scores
+    cv_summary[name] = {
+        "mean": float(scores.mean()),
+        "std": float(scores.std()),
+        "folds": [float(v) for v in scores]
+    }
+    print(f"{name.capitalize():<10}: {scores.mean() * 100:.2f}% (+/- {scores.std() * 100:.2f}%)")
+
+cv_folds.to_csv(RESULTS_DIR / "cv_metrics.csv", index=False)
+
+print("\nTraining model...")
 model.fit(X_train, y_train)
 
 print("\nModel Classes:")
@@ -99,6 +137,24 @@ print(f"Accuracy:  {accuracy * 100:.2f}%")
 print(f"Precision: {precision * 100:.2f}%")
 print(f"Recall:    {recall * 100:.2f}%")
 print(f"F1-score:  {f1 * 100:.2f}%")
+
+# ذخیره متریک‌ها (Hold-out + Cross-Validation)
+metrics = {
+    "timestamp": datetime.now().isoformat(timespec="seconds"),
+    "test_set": {
+        "accuracy": float(accuracy),
+        "precision": float(precision),
+        "recall": float(recall),
+        "f1": float(f1)
+    },
+    "cross_validation": {
+        "n_splits": N_SPLITS,
+        "metrics": cv_summary
+    }
+}
+
+with open(RESULTS_DIR / "metrics.json", "w", encoding="utf-8") as f:
+    json.dump(metrics, f, indent=4, ensure_ascii=False)
 
 print("\nClassification Report:")
 print(classification_report(
