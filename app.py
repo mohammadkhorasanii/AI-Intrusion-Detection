@@ -200,6 +200,8 @@ analyze_button = tk.Button(
     font=("Arial", 12, "bold"),
     bg="#2563EB",
     fg="white",
+    activebackground="#1D4ED8",
+    activeforeground="white",
     width=30,
     height=2,
     command=lambda: analyze_traffic(),
@@ -416,27 +418,63 @@ def analyze_traffic():
         )
 
 # -------------------------------
-# 11. Analyze button
+# 11. Load history from CSV
 # -------------------------------
 
-analyze_button = tk.Button(
-    root,
-    text="ANALYZE NETWORK TRAFFIC",
-    font=("Arial", 12, "bold"),
-    bg="#2563EB",
-    fg="white",
-    activebackground="#1D4ED8",
-    activeforeground="white",
-    width=30,
-    height=2,
-    command=analyze_traffic,
-    cursor="hand2"
-)
+MAX_HISTORY_ROWS = 200
 
+def load_history():
+
+    global total_count
+    global normal_count
+    global suspicious_count
+
+    if not HISTORY_PATH.exists():
+        return
+
+    try:
+        history = pd.read_csv(HISTORY_PATH)
+    except Exception as error:
+        messagebox.showwarning(
+            "History Warning",
+            f"Could not load detection history.\n{error}"
+        )
+        return
+
+    if history.empty or "status" not in history.columns:
+        return
+
+    # Statistics from all saved records
+    total_count = len(history)
+    suspicious_count = int((history["status"] == "Suspicious").sum())
+    normal_count = int((history["status"] == "Normal").sum())
+    update_statistics()
+
+    # Show the most recent records in the table
+    for _, row in history.tail(MAX_HISTORY_ROWS).iterrows():
+        tag = "suspicious" if row["status"] == "Suspicious" else "normal"
+        tree.insert(
+            "",
+            "end",
+            values=(
+                row.get("timestamp", ""),
+                row["status"],
+                row.get("failed_logins", ""),
+                row.get("connection_count", ""),
+                row.get("packet_count", "")
+            ),
+            tags=(tag,)
+        )
+
+    children = tree.get_children()
+    if children:
+        tree.see(children[-1])
 
 # -------------------------------
 # 12. Start application
 # -------------------------------
+load_history()
+
 root.bind_all("<Return>", lambda event: analyze_traffic())
 
 root.mainloop()
